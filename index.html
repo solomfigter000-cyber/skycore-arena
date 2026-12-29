@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Skycore Arena — Browser Multiplayer</title>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#081326">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<style>
+  *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#081326;color:#fff;font-family:system-ui,Arial}
+  #game{position:fixed;inset:0}
+  canvas{display:block}
+  #hud{position:fixed;inset:0;pointer-events:none}
+  .panel{background:rgba(5,13,29,.78);border:1px solid rgba(155,205,255,.25);border-radius:14px;padding:9px 12px;backdrop-filter:blur(8px)}
+  #top{position:absolute;left:10px;right:10px;top:10px;display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+  #stats{font-size:13px;line-height:1.5}
+  #roomBox{font-size:12px;text-align:right;max-width:58%}
+  #roomCode{font-weight:800;letter-spacing:2px;color:#70f3ff;font-size:17px}
+  #message{position:absolute;top:82px;left:50%;transform:translateX(-50%);font-weight:700;text-align:center;text-shadow:0 2px 8px #000;font-size:14px;width:90%}
+  #controls{position:absolute;bottom:18px;left:15px;right:15px;display:flex;justify-content:space-between;align-items:end}
+  #stick{width:124px;height:124px;border-radius:50%;background:rgba(180,220,255,.13);border:2px solid rgba(180,220,255,.35);position:relative;pointer-events:auto;touch-action:none}
+  #knob{width:48px;height:48px;border-radius:50%;background:rgba(116,226,255,.8);border:2px solid white;position:absolute;left:36px;top:36px;box-shadow:0 0 20px #4deaff}
+  #actions{display:flex;gap:12px;align-items:end;pointer-events:auto}
+  .action{width:72px;height:72px;border-radius:50%;border:2px solid rgba(255,255,255,.8);background:linear-gradient(145deg,#267ee9,#1645a6);color:white;font-weight:800;font-size:13px;box-shadow:0 5px 18px #0008;touch-action:manipulation}
+  .action:active{transform:scale(.94);filter:brightness(1.3)}
+  #menu{position:fixed;inset:0;background:linear-gradient(145deg,rgba(4,10,24,.96),rgba(13,40,74,.94));display:flex;align-items:center;justify-content:center;padding:20px;z-index:5}
+  #card{width:min(440px,100%);border:1px solid #3c8db9;border-radius:22px;padding:22px;background:rgba(8,20,42,.95);box-shadow:0 20px 80px #0009;text-align:center}
+  h1{margin:0 0 4px;font-size:30px;letter-spacing:1px} .sub{color:#9fc9e8;font-size:13px;margin-bottom:18px}
+  input{width:100%;padding:13px;border-radius:10px;border:1px solid #4c83a8;background:#07152a;color:white;font-size:16px;text-align:center;margin:6px 0}
+  .btn{width:100%;padding:13px;border:0;border-radius:11px;margin-top:8px;background:linear-gradient(90deg,#08a8cb,#3569ed);color:white;font-weight:800;font-size:15px}
+  .btn.secondary{background:#1b3553;border:1px solid #54789a}
+  #status{font-size:12px;color:#9bd6ed;min-height:34px;margin-top:12px;line-height:1.4}
+  #help{font-size:11px;color:#8eabc4;line-height:1.5;margin-top:12px}
+  #toast{position:absolute;left:50%;bottom:155px;transform:translateX(-50%);background:#07172ddd;border:1px solid #62dfff;padding:8px 13px;border-radius:20px;font-size:13px;white-space:nowrap;display:none}
+  @media(min-width:800px){#controls{max-width:850px;margin:auto;left:0;right:0}#stick{width:135px;height:135px}#knob{left:41px;top:41px}}
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+ <div id="top">
+  <div class="panel" id="stats">⚡ Shards: <b id="score">0</b><br>🏁 Players: <b id="players">1</b></div>
+  <div class="panel" id="roomBox">ROOM<br><span id="roomCode">SOLO</span></div>
+ </div>
+ <div id="message">Collect glowing shards. Watch out for the pulse zones!</div>
+ <div id="controls">
+  <div id="stick"><div id="knob"></div></div>
+  <div id="actions"><button class="action" id="jump">JUMP</button><button class="action" id="dash">DASH</button></div>
+ </div>
+ <div id="toast"></div>
+</div>
+<div id="menu">
+ <div id="card">
+  <h1>SKYCORE ARENA</h1>
+  <div class="sub">A 3D browser multiplayer adventure</div>
+  <input id="name" maxlength="12" placeholder="Your player name" value="Player">
+  <button class="btn" id="host">CREATE MULTIPLAYER ROOM</button>
+  <input id="code" maxlength="8" placeholder="Enter room code">
+  <button class="btn secondary" id="join">JOIN FRIEND'S ROOM</button>
+  <button class="btn secondary" id="solo">PLAY SOLO</button>
+  <div id="status">Multiplayer uses a peer-to-peer browser connection. Both players need internet access.</div>
+  <div id="help">How to play: use the left joystick to move, JUMP to leap, and DASH for a quick boost. Collect the bright cyan shards to score. Share your room code with a friend.</div>
+ </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(()=>{
+ const game=document.getElementById('game'), menu=document.getElementById('menu'), statusEl=document.getElementById('status');
+ if(!window.THREE){statusEl.textContent='Could not load the 3D engine. Check your internet connection and reload.';return;}
+ const scene=new THREE.Scene(); scene.background=new THREE.Color(0x08152b); scene.fog=new THREE.Fog(0x08152b,28,75);
+ const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,150);
+ const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,1.7)); renderer.setSize(innerWidth,innerHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; game.appendChild(renderer.domElement);
+ scene.add(new THREE.HemisphereLight(0x9bdcff,0x18213d,2));
+ const sun=new THREE.DirectionalLight(0xffffff,2.1);sun.position.set(-10,20,12);sun.castShadow=true;scene.add(sun);
+ const mat=(c,em=0)=>new THREE.MeshStandardMaterial({color:c,roughness:.65,metalness:.12,emissive:em,emissiveIntensity:em?1.3:0});
+ const floorMat=mat(0x20395c), cyan=mat(0x27eaff,0x087d9c), gold=mat(0xffc857,0x8c4b00), dark=mat(0x101e37), white=mat(0xd9f4ff);
+ const island=new THREE.Mesh(new THREE.CylinderGeometry(23,20,2.5,9,1),floorMat);island.position.y=-1.3;island.receiveShadow=true;scene.add(island);
+ const top=new THREE.Mesh(new THREE.CylinderGeometry(22.8,22.8,.18,9),mat(0x31577b));top.position.y=-.02;top.receiveShadow=true;scene.add(top);
+ // Floating rocks and distant stars
+ for(let i=0;i<55;i++){let a=Math.random()*Math.PI*2,r=26+Math.random()*35,y=-5+Math.random()*28;let s=.12+Math.random()*.24;let m=new THREE.Mesh(new THREE.IcosahedronGeometry(s,0),i%3?mat(0x5c83ad):cyan);m.position.set(Math.cos(a)*r,y,Math.sin(a)*r);scene.add(m);}
+ // Arena pillars
+ for(let i=0;i<8;i++){let a=i*Math.PI/4,x=Math.cos(a)*15,z=Math.sin(a)*15;let p=new THREE.Mesh(new THREE.CylinderGeometry(.55,.8,4,6),mat(0x355a80));p.position.set(x,1.9,z);p.castShadow=true;scene.add(p);let ring=new THREE.Mesh(new THREE.TorusGeometry(.8,.09,8,20),cyan);ring.rotation.x=Math.PI/2;ring.position.set(x,3.9,z);scene.add(ring);}
+ // Decorative center core
+ let core=new THREE.Mesh(new THREE.OctahedronGeometry(1.6,1),mat(0x19cfff,0x087dff));core.position.y=2.3;scene.add(core);
+ let coreRing=new THREE.Mesh(new THREE.TorusGeometry(3,.08,8,64),cyan);coreRing.rotation.x=Math.PI/2;coreRing.position.y=.4;scene.add(coreRing);
+ const shards=[];
+ function makeShard(x,z){let g=new THREE.Group();let gem=new THREE.Mesh(new THREE.OctahedronGeometry(.55),gold);gem.castShadow=true;g.add(gem);let halo=new THREE.Mesh(new THREE.TorusGeometry(.8,.045,6,24),cyan);halo.rotation.x=Math.PI/2;g.add(halo);g.position.set(x,.9,z);scene.add(g);shards.push({g,active:true});}
+ for(let i=0;i<18;i++){let a=i*2.399,r=5+Math.random()*14;makeShard(Math.cos(a)*r,Math.sin(a)*r);}
+ // Pulse pads are visual hazards; touching them briefly slows player
+ const pads=[];for(let i=0;i<4;i++){let a=i*Math.PI/2+.4,x=Math.cos(a)*10,z=Math.sin(a)*10;let p=new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.1,.08,32),mat(0x8d4bff,0x4a1688));p.position.set(x,.12,z);scene.add(p);pads.push({mesh:p,x,z,phase:i});}
+ function makeAvatar(color){let g=new THREE.Group();let body=new THREE.Mesh(new THREE.CapsuleGeometry(.48,.95,5,8),mat(color));body.position.y=1;body.castShadow=true;g.add(body);let visor=new THREE.Mesh(new THREE.SphereGeometry(.3,12,8),mat(0xc7faff,0x276d99));visor.position.set(0,1.55,-.28);g.add(visor);let ring=new THREE.Mesh(new THREE.TorusGeometry(.57,.045,6,24),mat(color,0x224466));ring.rotation.x=Math.PI/2;ring.position.y=.2;g.add(ring);scene.add(g);return g;}
+ const me=makeAvatar(0x16b9ef);let myPos=new THREE.Vector3(0,0,7),velocityY=0;me.position.copy(myPos);
+ const remotes=new Map(), remoteInfo=new Map();let peer=null,conn=null,room='SOLO',isHost=false,myScore=0,playerName='Player';
+ const scoreEl=document.getElementById('score'),playersEl=document.getElementById('players'),roomEl=document.getElementById('roomCode');
+ function toast(s){let t=document.getElementById('toast');t.textContent=s;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.style.display='none',2200);}
+ function setStatus(s){statusEl.textContent=s;}
+ function codeGen(){return Math.random().toString(36).slice(2,7).toUpperCase();}
+ function send(data){if(conn&&conn.open)conn.send(data);}
+ function addRemote(id,name,color){if(remotes.has(id))return;let av=makeAvatar(color||0xff6bba);remotes.set(id,av);remoteInfo.set(id,{name:name||'Friend',score:0});playersEl.textContent=String(remotes.size+1);}
+ function removeRemote(id){if(remotes.has(id)){scene.remove(remotes.get(id));remotes.delete(id);remoteInfo.delete(id);playersEl.textContent=String(remotes.size+1);}}
+ function connectPeer(peerObj,roomId){peer=peerObj;room=roomId;roomEl.textContent=room;peer.on('error',e=>{setStatus('Connection issue: '+e.type+'. Try creating a new room.');toast('Connection issue');});}
+ function hostRoom(){
+  playerName=document.getElementById('name').value.trim()||'Player';let c=codeGen();room=c;isHost=true;setStatus('Creating room '+c+'…');
+  peer=new Peer('skycore-'+c.toLowerCase());
+  peer.on('open',()=>{roomEl.textContent=c;setStatus('Room ready! Share code '+c+' with your friend.');toast('Room '+c+' created');startGame();});
+  peer.on('connection',c=>{conn=c;wireConnection(c,true);});
+ }
+ function joinRoom(){
+  playerName=document.getElementById('name').value.trim()||'Player';let c=document.getElementById('code').value.trim().toUpperCase();if(c.length<4){setStatus('Enter the room code your friend shared.');return;}
+  room=c;isHost=false;setStatus('Joining room '+c+'…');peer=new Peer();
+  peer.on('open',()=>{let c2=peer.connect('skycore-'+c.toLowerCase(),{reliable:true});conn=c2;wireConnection(c2,false);});
+  peer.on('error',e=>setStatus('Could not join: '+e.type+'. Check the code and try again.'));
+ }
+ function wireConnection(c,hostSide){
+  c.on('open',()=>{c.send({type:'hello',name:playerName,color:hostSide?0xffb347:0xff6bba});if(!hostSide){setStatus('Connected! Entering arena…');startGame();}else{toast('A friend joined!');}});
+  c.on('data',d=>{
+   if(d.type==='hello'){addRemote(c.peer,d.name,d.color);if(hostSide)c.send({type:'welcome',name:playerName,color:0x16b9ef,score:myScore});}
+   if(d.type==='welcome'){addRemote(c.peer,d.name,d.color);setStatus('Connected to '+d.name+'!');}
+   if(d.type==='state'){let av=remotes.get(c.peer);if(av){av.position.set(d.x,d.y,d.z);av.rotation.y=d.rot||0;}let inf=remoteInfo.get(c.peer);if(inf)inf.score=d.score||0;}
+   if(d.type==='bye')removeRemote(c.peer);
+  });
+  c.on('close',()=>{removeRemote(c.peer);toast('Friend disconnected');});
+ }
+ let started=false;
+ function startGame(){if(started)return;started=true;menu.style.display='none';toast(room==='SOLO'?'Go collect the shards!':'Multiplayer room '+room);}
+ document.getElementById('host').onclick=hostRoom;document.getElementById('join').onclick=joinRoom;
+ document.getElementById('solo').onclick=()=>{playerName=document.getElementById('name').value.trim()||'Player';room='SOLO';roomEl.textContent='SOLO';startGame();};
+ // Touch joystick and keyboard
+ let joy={x:0,y:0},stick=document.getElementById('stick'),knob=document.getElementById('knob'),touchId=null;
+ function joyMove(e){let r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,dx=e.clientX-cx,dy=e.clientY-cy,max=42,len=Math.hypot(dx,dy)||1;if(len>max){dx=dx/len*max;dy=dy/len*max;}joy.x=dx/max;joy.y=dy/max;knob.style.transform=`translate(${dx}px,${dy}px)`;}
+ stick.addEventListener('pointerdown',e=>{touchId=e.pointerId;stick.setPointerCapture(touchId);joyMove(e);});
+ stick.addEventListener('pointermove',e=>{if(e.pointerId===touchId)joyMove(e);});
+ function joyEnd(e){if(e.pointerId===touchId){touchId=null;joy.x=joy.y=0;knob.style.transform='translate(0,0)';}}
+ stick.addEventListener('pointerup',joyEnd);stick.addEventListener('pointercancel',joyEnd);
+ const keys={};addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+ let jumpQueued=false,dashTimer=0,slowTimer=0;
+ document.getElementById('jump').onclick=()=>jumpQueued=true;
+ document.getElementById('dash').onclick=()=>{dashTimer=.24;toast('DASH!');};
+ let last=performance.now(),sendClock=0;
+ function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-last)/1000,.04);last=now;
+  core.rotation.y+=dt*.65;core.rotation.x+=dt*.22;core.position.y=2.3+Math.sin(now*.0015)*.25;
+  pads.forEach(p=>{p.mesh.material.emissiveIntensity=.6+Math.sin(now*.003+p.phase)*.6;});
+  shards.forEach(s=>{if(s.active){s.g.rotation.y+=dt*1.5;s.g.position.y=.9+Math.sin(now*.002+s.g.position.x)*.18;}});
+  if(started){
+   let ix=joy.x+(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),iz=joy.y+(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);let len=Math.hypot(ix,iz);if(len>1){ix/=len;iz/=len;}
+   let speed=dashTimer>0?17:slowTimer>0?3.2:7.2;if(dashTimer>0)dashTimer-=dt;if(slowTimer>0)slowTimer-=dt;
+   myPos.x+=ix*speed*dt;myPos.z+=iz*speed*dt;myPos.x=Math.max(-20,Math.min(20,myPos.x));myPos.z=Math.max(-20,Math.min(20,myPos.z));
+   if(len>.08)me.rotation.y=Math.atan2(ix,iz);
+   if(jumpQueued&&myPos.y<=.001)velocityY=8.5;jumpQueued=false;velocityY-=20*dt;myPos.y=Math.max(0,myPos.y+velocityY*dt);if(myPos.y===0)velocityY=0;
+   me.position.set(myPos.x,myPos.y,myPos.z);
+   pads.forEach(p=>{if(Math.hypot(myPos.x-p.x,myPos.z-p.z)<1.8&&slowTimer<=0){slowTimer=1.1;toast('Pulse zone — slowed!');}});
+   shards.forEach(s=>{if(s.active&&Math.hypot(myPos.x-s.g.position.x,myPos.z-s.g.position.z)<1.25&&myPos.y<2){s.active=false;scene.remove(s.g);myScore++;scoreEl.textContent=myScore;toast('+1 SHARD!');}});
+   sendClock+=dt;if(sendClock>.07){sendClock=0;send({type:'state',x:myPos.x,y:myPos.y,z:myPos.z,rot:me.rotation.y,score:myScore});}
+  }
+  let target=new THREE.Vector3(myPos.x,3.3+myPos.y,myPos.z+8.5);camera.position.lerp(target,1-Math.pow(.001,dt));camera.lookAt(myPos.x,myPos.y+1,myPos.z);
+  renderer.render(scene,camera);
+ }
+ requestAnimationFrame(animate);
+ if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(()=>{})); }
+ addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+})();
+</script>
+</body>
+</html>
